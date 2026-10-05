@@ -1,6 +1,9 @@
 export type BaseSource = 'local' | 'github'
-/** Where a session's diff comes from: a local checkout, or a pull request read through the GitHub API. */
-export type SessionSource = 'local' | 'github-pr'
+/**
+ * Where a session's diff comes from: a local checkout, a pull request read through the GitHub API, or a patch file
+ * (kept on this device, never synced).
+ */
+export type SessionSource = 'local' | 'github-pr' | 'patch'
 export type SubmittedReviewState = 'APPROVED' | 'CHANGES_REQUESTED' | 'COMMENTED'
 export type SessionStatus = 'active' | 'archived'
 export type NoteSide = 'old' | 'new'
@@ -93,6 +96,15 @@ export interface SessionPullRequest {
 
 export const isPrSession = (session: Pick<Session, 'source'>) => session.source === 'github-pr'
 
+export const isPatchSession = (session: Pick<Session, 'source'>) => session.source === 'patch'
+
+/** The text of a patch session's file. Local only, like the session. */
+export interface StoredPatch {
+  sessionId: string
+  name: string
+  text: string
+}
+
 export interface FileView extends Synced {
   sessionId: string
   path: string
@@ -119,11 +131,17 @@ export interface ReviewSnapshot {
 }
 
 export interface NoteAnchor {
+  /** The line, or the first line of a range. */
   line: number
   side: NoteSide
+  /** The text of `line`. */
   text: string
   before: string[]
   after: string[]
+  /** The last line of a multi-line note; absent on a single line. */
+  endLine?: number
+  /** With endLine: the text of every line from `line` to `endLine` (empty on a line-only anchor from MCP). */
+  rangeText?: string[]
 }
 
 export interface NoteResolution {
@@ -210,7 +228,20 @@ export interface CachedBlob {
   at: number
 }
 
+export const THEME_PREFERENCES = ['dark', 'light', 'system'] as const
+export type ThemePreference = (typeof THEME_PREFERENCES)[number]
+export const PALETTES = ['terminal', 'fjord', 'solar', 'dusk', 'contrast'] as const
+export type Palette = (typeof PALETTES)[number]
+export const DENSITIES = ['compact', 'default', 'comfortable'] as const
+export type Density = (typeof DENSITIES)[number]
+export const CODE_FONTS = ['plex', 'jetbrains', 'system'] as const
+export type CodeFont = (typeof CODE_FONTS)[number]
+
 export interface Settings {
   id: 'app'
   githubPat: string
+  theme?: ThemePreference
+  palette?: Palette
+  density?: Density
+  codeFont?: CodeFont
 }

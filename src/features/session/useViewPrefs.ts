@@ -1,19 +1,20 @@
 import { useState } from 'react'
+import { readStorage, writeStorage } from '../../app/storage'
 import type { ViewMode } from '../../diff/DiffTable'
 import type { FileOrder } from '../../review/order'
 
 const KEYS = {
-  mode: 'skelbert.viewMode',
-  ignoreWhitespace: 'skelbert.ignoreWhitespace',
-  order: 'skelbert.fileOrder',
+  mode: 'codeducky.viewMode',
+  ignoreWhitespace: 'codeducky.ignoreWhitespace',
+  order: 'codeducky.fileOrder',
 } as const
 
-/** A preference kept in localStorage on this device. */
+/** A preference kept in localStorage on this device, or only in memory when storage fails. */
 function usePersisted<T>(key: string, read: (stored: string | null) => T, write: (value: T) => string) {
-  const [value, setValue] = useState<T>(() => read(localStorage.getItem(key)))
+  const [value, setValue] = useState<T>(() => read(readStorage(key)))
   const change = (next: T) => {
     setValue(next)
-    localStorage.setItem(key, write(next))
+    writeStorage(key, write(next))
   }
   return [value, change] as const
 }

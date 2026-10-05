@@ -1,7 +1,8 @@
-import type { SkelbertDb } from '../db/db'
+import type { CodeDuckyDb } from '../db/db'
 import { recordReviewedFiles } from '../db/fileViews'
 import type { FileChange } from '../git/types'
 import type { Note, SubmittedReviewState } from '../db/schema'
+import { lineSpan } from '../review/anchor'
 import { compareNotes } from '../review/summary'
 import type { GitHubClient } from './client'
 import { placeNotes, reviewBody, type Placement } from './push'
@@ -42,7 +43,7 @@ export function reviewSummary(notes: readonly Note[]): string {
   return [
     `${plural(open.length, 'note')}: ${counts.map(([severity, count]) => `${count} ${severity}`).join(', ')}.`,
     '',
-    ...ranked.map((note) => `- **${note.severity}** \`${note.path}:${note.anchor.line}\` ${firstLine(note)}`),
+    ...ranked.map((note) => `- **${note.severity}** \`${note.path}:${lineSpan(note.anchor)}\` ${firstLine(note)}`),
   ].join('\n')
 }
 
@@ -67,7 +68,7 @@ export function preparePrPush(pull: PullDetail, files: readonly PullFile[], note
   }
 }
 
-async function linkNotes(db: SkelbertDb, notes: readonly Note[], reviewId: number, commentIds: ReadonlyMap<string, number> = new Map()) {
+async function linkNotes(db: CodeDuckyDb, notes: readonly Note[], reviewId: number, commentIds: ReadonlyMap<string, number> = new Map()) {
   const updates = notes.flatMap((note) =>
     note.id === undefined ? [] : [{ key: note.id, changes: { github: { reviewId, commentId: commentIds.get(note.id) } } }],
   )
@@ -79,7 +80,7 @@ async function linkNotes(db: SkelbertDb, notes: readonly Note[], reviewId: numbe
  * that do not map onto the diff are appended to its body.
  */
 export async function pushToPendingReview(
-  db: SkelbertDb,
+  db: CodeDuckyDb,
   gh: GitHubClient,
   ref: RepoRef,
   number: number,
@@ -124,7 +125,7 @@ export function submitBody(input: SubmitInput): string {
  * submitted; without one, a review is created and submitted in a single call.
  */
 export async function submitPrReview(
-  db: SkelbertDb,
+  db: CodeDuckyDb,
   gh: GitHubClient,
   ref: RepoRef,
   pull: Pick<PullDetail, 'number' | 'headSha'>,
@@ -164,7 +165,7 @@ export interface ReviewedHead {
 }
 
 export async function archiveWithReview(
-  db: SkelbertDb,
+  db: CodeDuckyDb,
   sessionId: string,
   result: SubmitResult,
   now = Date.now(),

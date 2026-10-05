@@ -1,11 +1,13 @@
+import { Keyboard } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { readStorage, writeStorage } from '../app/storage'
 import { KeysContext, useKeys, type KeysApi } from './context'
 import { ShortcutDispatcher } from './dispatcher'
 import { HelpOverlay } from './HelpOverlay'
-import { eventToken, isEditableTarget } from './tokens'
+import { eventToken, isEditableTarget, ownsKeys } from './tokens'
 import './keys.css'
 
-const ENABLED_KEY = 'skelbert.shortcuts'
+const ENABLED_KEY = 'codeducky.shortcuts'
 const TOAST_MS = 2500
 
 function modalOpen(): boolean {
@@ -31,7 +33,7 @@ interface Message {
 
 export function KeyboardProvider({ children }: { children: ReactNode }) {
   const [dispatcher] = useState(() => new ShortcutDispatcher())
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(ENABLED_KEY) !== 'off')
+  const [enabled, setEnabled] = useState(() => readStorage(ENABLED_KEY) !== 'off')
   const [help, setHelp] = useState<ReadonlySet<string> | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
 
@@ -46,7 +48,7 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
   const openHelp = useCallback(() => setHelp(dispatcher.activeIds()), [dispatcher])
   const changeEnabled = (next: boolean) => {
     setEnabled(next)
-    localStorage.setItem(ENABLED_KEY, next ? 'on' : 'off')
+    writeStorage(ENABLED_KEY, next ? 'on' : 'off')
   }
 
   useEffect(() => {
@@ -59,6 +61,7 @@ export function KeyboardProvider({ children }: { children: ReactNode }) {
       const handled = dispatcher.handle({
         token: eventToken(event),
         editable: isEditableTarget(event.target),
+        owned: ownsKeys(event.target),
         repeat: event.repeat,
         now: performance.now(),
       })
@@ -104,7 +107,8 @@ export function ShortcutsHint() {
   const { openHelp } = useKeys()
   return (
     <button type="button" className="keys-hint" onClick={openHelp} aria-keyshortcuts="?" title="Keyboard shortcuts">
-      <kbd>?</kbd> Shortcuts
+      <Keyboard size={14} aria-hidden />
+      keys <span className="key">?</span>
     </button>
   )
 }

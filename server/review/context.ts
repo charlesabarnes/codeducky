@@ -1,9 +1,13 @@
 import { repoInstructions } from '../../shared/instructions'
+import { sessionUrl } from '../../shared/links'
 import { isPrSession, repoLabel, type DataSnapshot, type SessionRecord } from '../mcp/records'
 import { checklistView, compareNotes, iso, noteView, prView } from '../mcp/views'
 import { recurringPatterns } from './patterns'
 
-/** Everything a reviewer needs before reading the diff of one session. */
+/**
+ * Everything a reviewer needs before reading the diff of one session. A pure function of one user's
+ * snapshot from loadData: it never reads the database, so it cannot see another user's records.
+ */
 export function reviewContext(data: DataSnapshot, session: SessionRecord, origin: string) {
   const repo = data.repoById.get(session.repoId)
   const notes = data.notes()
@@ -28,7 +32,7 @@ export function reviewContext(data: DataSnapshot, session: SessionRecord, origin
       started: iso(session.startedAt),
       headSha: session.headSha,
       baseSha: session.baseSha,
-      url: `${origin}/sessions/${encodeURIComponent(session.id)}`,
+      url: sessionUrl(origin, session.id),
     },
     ...(pr ? { pullRequest: pr } : {}),
     ...(isPrSession(session) && session.pr
@@ -41,7 +45,7 @@ export function reviewContext(data: DataSnapshot, session: SessionRecord, origin
     instructions: repo ? repoInstructions(repo) : '',
     checklists: checklistView(data, session).checklists,
     files: {
-      // Recorded by Skelbert's last scan, which may be older than the checkout; git diff is the source of truth.
+      // Recorded by Code Ducky's last scan, which may be older than the checkout; git diff is the source of truth.
       scanned: session.files !== undefined,
       count: files.length,
       ...totals,

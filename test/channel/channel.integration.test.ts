@@ -8,11 +8,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { ChannelClient } from '../../src/channel/client'
-import { SkelbertDb } from '../../src/db/db'
+import { CodeDuckyDb } from '../../src/db/db'
 import { SyncController } from '../../src/sync/controller'
+import { signInDevice } from '../support/deviceSignIn'
+import { fakeSignIn, fetchSend } from '../support/fakeSignIn'
 import { startServer } from '../support/realServer'
 
-const PASSPHRASE = 'channel integration passphrase'
 const bun = process.env.BUN_PATH ?? (existsSync(join(homedir(), '.bun/bin/bun')) ? join(homedir(), '.bun/bin/bun') : 'bun')
 
 const ChannelNotification = z.object({
@@ -26,10 +27,10 @@ const VerdictNotification = z.object({
 
 let base = ''
 let stop = () => {}
-const checkout = mkdtempSync(join(tmpdir(), 'skelbert-channel-int-'))
+const checkout = mkdtempSync(join(tmpdir(), 'codeducky-channel-int-'))
 
 beforeAll(async () => {
-  ;({ base, stop } = await startServer(PASSPHRASE))
+  ;({ base, stop } = await startServer())
   const git = (...args: string[]) => spawnSync('git', args, { cwd: checkout, stdio: 'ignore' })
   git('init', '-q', '-b', 'feature/tax')
   git('remote', 'add', 'origin', 'https://github.com/acme/invoice-service.git')
@@ -42,7 +43,7 @@ afterAll(() => {
 
 describe('Send to Claude against the real server', () => {
   it('relays a task from the PWA to the plugin and status and a permission prompt back', async () => {
-    const db = new SkelbertDb('channel-int')
+    const db = new CodeDuckyDb('channel-int')
     const controller = new SyncController(db, { baseUrl: base, listenToBrowser: false, debounceMs: 60_000, intervalMs: 3_600_000 })
     const channel = new ChannelClient({
       token: () => controller.authToken(),
@@ -57,7 +58,7 @@ describe('Send to Claude against the real server', () => {
     client.setNotificationHandler(ChannelNotification, ({ params }) => void messages.push(params))
     client.setNotificationHandler(VerdictNotification, ({ params }) => void verdicts.push(params))
     try {
-      expect(await controller.signIn(PASSPHRASE, 'Laptop')).toBe('ok')
+      await signInDevice(controller, db, base, 'alice', 'Laptop')
       await vi.waitFor(() => expect(channel.getSnapshot().status).toBe('live'), { timeout: 10_000 })
       const { token } = await controller.mintToken('Claude channel')
 
@@ -66,7 +67,7 @@ describe('Send to Claude against the real server', () => {
           command: bun,
           args: [resolve('plugin/server.ts')],
           cwd: checkout,
-          env: { PATH: process.env.PATH ?? '', HOME: homedir(), SKELBERT_URL: base, SKELBERT_TOKEN: token },
+          env: { PATH: process.env.PATH ?? '', HOME: homedir(), CODEDUCKY_URL: base, CODEDUCKY_TOKEN: token },
           stderr: 'ignore',
         }),
       )
@@ -81,8 +82,8 @@ describe('Send to Claude against the real server', () => {
 
       const { task } = await channel.sendTask(session.id, { kind: 'fix', target: { repo: 'acme/invoice-service', branch: 'feature/tax', sessionId: 'local-1' } })
       await vi.waitFor(() => expect(messages).toHaveLength(1))
-      expect(messages[0]!.content).toContain('Work through the Skelbert review notes on my branch')
-      expect(messages[0]!.meta).toMatchObject({ kind: 'fix', task_id: task.id, skelbert_session: 'local-1', session_url: `${base}/sessions/local-1` })
+      expect(messages[0]!.content).toContain('Work through the Code Ducky review notes on my branch')
+      expect(messages[0]!.meta).toMatchObject({ kind: 'fix', task_id: task.id, codeducky_session: 'local-1', session_url: `${base}/sessions/local-1` })
 
       await client.callTool({ name: 'report_status', arguments: { task_id: task.id, state: 'working', message: 'Fixing 2 notes' } })
       await vi.waitFor(() => expect(channel.getSnapshot().state.tasks[0]).toMatchObject({ state: 'working', message: 'Fixing 2 notes' }))
@@ -102,6 +103,44 @@ describe('Send to Claude against the real server', () => {
       unsubscribe()
       await client.close().catch(() => undefined)
       controller.dispose()
+    }
+  })
+
+  it('keeps one user\'s plugin sessions, tasks and prompts away from another', async () => {
+    const alice = await fakeSignIn(fetchSend, base, 'chan-alice')
+    const bob = await fakeSignIn(fetchSend, base, 'chan-bob')
+    const call = (method: string, path: string, token: string, body?: unknown) =>
+      fetch(`${base}/api/channel${path}`, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    const minted = (await (await fetch(`${base}/api/auth/tokens`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${alice.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Alice channel' }),
+    }).then((res) => res.json())) as { token: string }).token
+    const registration = { id: 'chan-int-alice-01', label: 'alice laptop', cwd: '/src', repo: 'acme/invoice-service', branch: 'b', hostname: 'h', pluginVersion: '0.1.0' }
+    const stream = await call('POST', '/stream', minted, registration)
+    expect(stream.status).toBe(200)
+    const reader = stream.body!.getReader()
+    try {
+      await reader.read()
+      const target = { kind: 'review', target: { repo: 'acme/invoice-service', branch: 'b' } }
+      expect((await call('POST', `/sessions/${registration.id}/tasks`, alice.token, target)).status).toBe(200)
+      const prompt = { type: 'permission_request', requestId: 'pqrst', toolName: 'Bash', description: '', inputPreview: '' }
+      expect((await call('POST', `/sessions/${registration.id}/events`, minted, prompt)).status).toBe(200)
+
+      expect(await (await call('GET', '/sessions', bob.token)).json()).toEqual({ sessions: [], tasks: [], permissions: [] })
+      expect((await call('POST', `/sessions/${registration.id}/tasks`, bob.token, target)).status).toBe(404)
+      expect((await call('POST', `/sessions/${registration.id}/permissions/pqrst`, bob.token, { behavior: 'allow' })).status).toBe(404)
+
+      const own = (await (await call('GET', '/sessions', alice.token)).json()) as { sessions: unknown[]; tasks: unknown[]; permissions: { state: string }[] }
+      expect(own.sessions).toHaveLength(1)
+      expect(own.tasks).toHaveLength(1)
+      expect(own.permissions).toMatchObject([{ state: 'pending' }])
+    } finally {
+      await reader.cancel()
     }
   })
 })

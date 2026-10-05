@@ -1,9 +1,13 @@
+import { Bot, ChevronDown, Send } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { isFinished, matchSessions, MAX_TASK_NOTES, type ChannelTaskKind, type TaskNote } from '../../../shared/channel'
+import { readStorage, writeStorage } from '../../app/storage'
 import { channelClient, useChannel } from '../../channel/client'
 import { claudeDeepLink, customPrompt, linkPrompt, type LinkTarget } from '../../channel/deepLink'
 import type { Note, Repo, Session } from '../../db/schema'
+import { lineSpan } from '../../review/anchor'
+import { SeverityLabel } from '../notes/Severity'
 import { PermissionPrompt } from './PermissionPrompt'
 import { TaskList } from './TaskList'
 import './claude.css'
@@ -16,7 +20,7 @@ interface ClaudeActionsProps {
   notes: Note[]
 }
 
-const HINT_KEY = 'skelbert.claudeLinkHintSeen'
+const HINT_KEY = 'codeducky.claudeLinkHintSeen'
 
 /** "Open in Claude Code" (a deep link) and "Send to Claude" (the channel plugin), in the session header. */
 export function ClaudeActions({ session, repo, pr, notes }: ClaudeActionsProps) {
@@ -32,16 +36,18 @@ export function ClaudeActions({ session, repo, pr, notes }: ClaudeActionsProps) 
 }
 
 function OpenInClaude({ target }: { target: LinkTarget }) {
-  const [hintSeen, setHintSeen] = useState(() => localStorage.getItem(HINT_KEY) === '1')
+  const [hintSeen, setHintSeen] = useState(() => readStorage(HINT_KEY) === '1')
   const [custom, setCustom] = useState('')
   const dismiss = () => {
-    localStorage.setItem(HINT_KEY, '1')
+    writeStorage(HINT_KEY, '1')
     setHintSeen(true)
   }
   return (
     <details className="claude-menu">
       <summary className="button secondary" title="Open a new Claude Code terminal session with a prompt typed in">
-        Open in Claude Code ▾
+        <Bot size={12} aria-hidden />
+        open in claude code
+        <ChevronDown size={12} aria-hidden />
       </summary>
       <div className="claude-popover stack" role="menu">
         {!hintSeen && (
@@ -54,16 +60,16 @@ function OpenInClaude({ target }: { target: LinkTarget }) {
               <li>Needs Claude Code installed; its link handler registers after you send a first prompt in an interactive session.</li>
               <li>The clone is the one where you last ran <span className="mono">claude</span>; with none, it opens in your home folder.</li>
               <li>
-                The prompts call the Skelbert MCP tools, so <Link to="/settings#connect-claude-code">connect Claude Code</Link> first.
+                The prompts call the Code Ducky MCP tools, so <Link to="/settings#connect-claude-code">connect Claude Code</Link> first.
               </li>
             </ul>
-            <button type="button" className="link" onClick={dismiss}>
-              Got it
+            <button type="button" className="link accent" onClick={dismiss}>
+              got it
             </button>
           </div>
         )}
         <a role="menuitem" className="claude-menu-item" href={claudeDeepLink(target.repo, linkPrompt('review', target))}>
-          <strong>Review with Skelbert</strong>
+          <strong>Review with Code Ducky</strong>
           <span className="muted">Review the {target.pr ? 'pull request' : 'branch'} and add notes here</span>
         </a>
         <a role="menuitem" className="claude-menu-item" href={claudeDeepLink(target.repo, linkPrompt('fix', target))}>
@@ -78,7 +84,7 @@ function OpenInClaude({ target }: { target: LinkTarget }) {
             aria-disabled={!custom.trim()}
             href={custom.trim() ? claudeDeepLink(target.repo, customPrompt(custom, target)) : undefined}
           >
-            Open with this prompt
+            open with this prompt
           </a>
         </div>
       </div>
@@ -92,6 +98,7 @@ const toTaskNote = (note: Note): TaskNote => ({
   id: note.id!,
   path: note.path,
   line: note.anchor.line,
+  ...(note.anchor.endLine ? { endLine: note.anchor.endLine } : {}),
   severity: note.severity,
   title: note.title,
   body: note.body,
@@ -146,7 +153,10 @@ function SendToClaude({ session, target, notes }: { session: Session; target: Li
   return (
     <details className="claude-menu">
       <summary className="button secondary" title="Send a task to a running Claude Code session (research preview)">
-        Send to Claude ▾{chip && <span className={`claude-chip state-${latest && !isFinished(latest.state) ? latest.state : 'idle'}`}>{chip}</span>}
+        <Send size={12} aria-hidden />
+        send to claude
+        <ChevronDown size={12} aria-hidden />
+        {chip && <span className={`claude-chip state-${latest && !isFinished(latest.state) ? latest.state : 'idle'}`}>{chip}</span>}
       </summary>
       <div className="claude-popover stack">
         <div className="row">
@@ -161,7 +171,7 @@ function SendToClaude({ session, target, notes }: { session: Session; target: Li
           </p>
         ) : matches.length === 0 ? (
           <p className="muted">
-            No Claude Code session for <span className="mono">{target.repo}</span> is connected. Start one in its checkout with the Skelbert
+            No Claude Code session for <span className="mono">{target.repo}</span> is connected. Start one in its checkout with the Code Ducky
             channel (<Link to="/settings#claude-channel">setup</Link>).
             {status !== 'live' && ' Connecting to the server…'}
           </p>
@@ -199,9 +209,9 @@ function SendToClaude({ session, target, notes }: { session: Session; target: Li
                         <li key={note.id}>
                           <label>
                             <input type="checkbox" checked={included.has(note.id!)} onChange={() => toggle(note.id!)} />{' '}
-                            <span className={`badge severity-${note.severity}`}>{note.severity}</span>{' '}
-                            <span className="mono">
-                              {note.path}:{note.anchor.line}
+                            <SeverityLabel severity={note.severity} />{' '}
+                            <span>
+                              {note.path}:{lineSpan(note.anchor)}
                             </span>{' '}
                             {note.title ?? note.body.slice(0, 80)}
                           </label>
@@ -214,7 +224,8 @@ function SendToClaude({ session, target, notes }: { session: Session; target: Li
             )}
             <div className="row">
               <button type="button" disabled={!channelId || busy || (kind === 'custom' && !message.trim())} onClick={() => void send()}>
-                {busy ? 'Sending…' : 'Send'}
+                <Send size={13} aria-hidden />
+                {busy ? 'sending…' : 'send'}
               </button>
               {error && <span className="error">{error}</span>}
             </div>

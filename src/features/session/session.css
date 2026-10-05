@@ -1,28 +1,66 @@
 .status-renamed {
-  color: var(--moved-fg, #8250df);
+  color: var(--moved-fg);
 }
 
 .similarity {
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-}
-
-.order-toggle {
-  margin-left: auto;
-}
-
-.order-toggle button {
-  padding: 0.1rem 0.5rem;
-  font-size: 12px;
+  color: var(--fg-2);
 }
 
 .rename-from {
   font-weight: 400;
-  color: var(--fg-muted);
+  color: var(--fg-2);
 }
 
-.toolbar-toggle[aria-pressed='true'] {
+.session-content.editing {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.session-content.editing > * {
+  flex: none;
+}
+
+.session-content.editing > .editor-pane {
+  flex: 1;
+}
+
+.dirty-mark {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
   background: var(--accent);
-  color: var(--accent-fg);
-  border-color: var(--accent);
+  vertical-align: middle;
+}
+
+.segmented.inverted button[aria-pressed='true'] .dirty-mark {
+  background: var(--bg);
+}
+
+.file-list li {
+  position: relative;
+}
+
+.file-list button.file-window-button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: inline-flex;
+  width: auto;
+  opacity: 0;
+  padding: 2px 4px;
+  transform: translateY(-50%);
+  background: var(--bg-2);
+  color: var(--fg-2);
+}
+
+.file-list li:hover button.file-window-button,
+.file-list button.file-window-button:focus-visible {
+  opacity: 1;
+}
+
+.file-list button.file-window-button:hover {
+  color: var(--accent);
 }

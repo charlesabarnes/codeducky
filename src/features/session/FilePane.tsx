@@ -1,3 +1,4 @@
+import { AppWindow, Columns2, Pilcrow, Rows2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Note } from '../../db/schema'
 import type { ViewMode } from '../../diff/DiffTable'
@@ -7,6 +8,7 @@ import type { FileChange } from '../../git/types'
 import { useShortcuts } from '../../keys/context'
 import { DiffNavContext, type DiffNavApi, type NavRequest } from '../../keys/diffNavContext'
 import { withShortcut } from '../../keys/help'
+import { lastLine } from '../../review/anchor'
 import { sideLines, type NumberedLine } from '../../review/lines'
 import { anchorForView, placeNotes, type NoteView } from '../../review/viewNotes'
 import { UnplacedAnnotations } from '../ci/CiAnnotationCard'
@@ -17,9 +19,10 @@ import { useNoteAnnotations } from '../notes/useNoteAnnotations'
 import type { ReviewThread } from '../../github/threads'
 import { ThreadCard, type ThreadActions } from '../pr/ThreadCard'
 import { useThreadAnnotations } from '../pr/useThreadAnnotations'
-import { renameLabel } from './renames'
+import { SplitPath } from './FileList'
 import type { DiffSource } from './source'
 import { useFileContents } from './useFileContents'
+import { ViewToggle } from '../editor/ViewToggle'
 
 export interface NoteFocus {
   id: string
@@ -59,6 +62,10 @@ interface FilePaneProps {
   viewedDisabled?: boolean
   /** Says why a note cannot be made where it was asked for. */
   onNoteRefused?: (message: string) => void
+  /** Opens the file in the editor; `blocked` says why it cannot be. */
+  edit?: { onEdit: () => void; blocked: string | null; dirty: boolean }
+  /** Opens the file in a window of its own. */
+  onOpenWindow?: () => void
 }
 
 const ALL: NoteView = { kind: 'all' }
@@ -66,7 +73,7 @@ const ALL: NoteView = { kind: 'all' }
 export function FilePane(props: FilePaneProps) {
   const { sessionId, change, notes, mode, onModeChange, generation, viewed, onToggleViewed, focus } = props
   const { navRequest, onBoundary, ignoreWhitespace, onIgnoreWhitespaceChange, moved, onOpenMoved, ci } = props
-  const { source, threads, threadActions, finalLines, collapseViewed = true, viewedDisabled, onNoteRefused } = props
+  const { source, threads, threadActions, finalLines, collapseViewed = true, viewedDisabled, onNoteRefused, edit, onOpenWindow } = props
   const { contents, error, loading, loadLarge } = useFileContents(source, change, generation)
   const lines = useMemo(
     () => ({ old: sideLines(contents?.old ?? null), new: sideLines(contents?.new ?? null) }),
@@ -85,8 +92,8 @@ export function FilePane(props: FilePaneProps) {
     focusedId,
     anchorFor: branchWide
       ? undefined
-      : async (side, line) =>
-          anchorForView(noteView, side, line, lines, noteView.kind === 'commit' && finalLines ? await finalLines(change.path) : null),
+      : async (side, line, endLine) =>
+          anchorForView(noteView, side, line, lines, noteView.kind === 'commit' && finalLines ? await finalLines(change.path) : null, endLine),
     refuseSide: branchWide
       ? undefined
       : (side) => (side === 'old' ? 'In this view, comment on the new (right-hand) side. Base lines take notes in All changes.' : null),
@@ -107,7 +114,7 @@ export function FilePane(props: FilePaneProps) {
   const noteRequest = useMemo<NavRequest | null>(
     () =>
       focus && focusedNote && !focusedNote.anchorLost
-        ? { at: focus.at, target: { side: focusedNote.anchor.side, line: focusedNote.anchor.line } }
+        ? { at: focus.at, target: { side: focusedNote.anchor.side, line: lastLine(focusedNote.anchor) } }
         : null,
     [focus, focusedNote],
   )
@@ -151,21 +158,23 @@ export function FilePane(props: FilePaneProps) {
   return (
     <>
       <div className="diff-toolbar" data-sticky-header>
-        <span className="path mono" title={change.oldPath ? `Renamed from ${change.oldPath}` : undefined}>
-          {change.oldPath ? renameLabel(change.oldPath, change.path) : change.path}
+        <span className="path" title={change.oldPath ? `Renamed from ${change.oldPath}` : undefined}>
+          <SplitPath path={change.path} oldPath={change.oldPath} />
           {change.oldPath && (
             <span className="rename-from"> · renamed{change.similarity !== undefined && `, ${change.similarity}% similar`}</span>
           )}
         </span>
         <button
           type="button"
-          className="secondary toolbar-toggle"
+          className="toolbar-toggle"
           aria-pressed={ignoreWhitespace}
           aria-keyshortcuts="w"
+          aria-label="Hide whitespace"
           title={withShortcut(ignoreWhitespace ? 'Show whitespace changes' : 'Hide whitespace changes', 'view.whitespace')}
           onClick={() => onIgnoreWhitespaceChange(!ignoreWhitespace)}
         >
-          Hide whitespace
+          <Pilcrow size={13} aria-hidden />
+          {ignoreWhitespace ? 'whitespace hidden' : 'whitespace'} <span className="key">w</span>
         </button>
         <label
           className="viewed-toggle"
@@ -175,21 +184,34 @@ export function FilePane(props: FilePaneProps) {
               : withShortcut(branchWide ? 'Viewed' : 'Viewed (per file for the whole branch)', 'file.viewed')
           }
         >
-          <input type="checkbox" checked={viewed} onChange={onToggleViewed} disabled={viewedDisabled} aria-keyshortcuts="v" /> Viewed
+          <input type="checkbox" checked={viewed} onChange={onToggleViewed} disabled={viewedDisabled} aria-keyshortcuts="v" />
+          viewed <span className="key">v</span>
         </label>
-        <div className="segmented" role="group" aria-label="Diff layout" title={withShortcut('Switch layout', 'view.mode')}>
-          {(['unified', 'split'] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={mode === option}
-              aria-keyshortcuts="s"
-              onClick={() => onModeChange(option)}
-            >
-              {option === 'unified' ? 'Unified' : 'Split'}
-            </button>
-          ))}
+        <div className="layout-toggle" title={withShortcut('Switch layout', 'view.mode')}>
+          <div className="segmented inverted" role="group" aria-label="Diff layout">
+            {(['unified', 'split'] as const).map((option) => (
+              <button key={option} type="button" aria-pressed={mode === option} aria-keyshortcuts="s" onClick={() => onModeChange(option)}>
+                {option === 'unified' ? <Rows2 size={12} aria-hidden /> : <Columns2 size={12} aria-hidden />}
+                {option}
+              </button>
+            ))}
+          </div>
+          <span className="key">&nbsp;s</span>
         </div>
+        {onOpenWindow && (
+          <button
+            type="button"
+            className="toolbar-toggle"
+            aria-keyshortcuts="Shift+O"
+            aria-label="Open in new window"
+            title={withShortcut('Open this file in a new window', 'file.window')}
+            onClick={onOpenWindow}
+          >
+            <AppWindow size={13} aria-hidden />
+            window <span className="key">O</span>
+          </button>
+        )}
+        {edit && <ViewToggle editing={false} dirty={edit.dirty} disabledReason={edit.blocked} onChange={(editing) => editing && edit.onEdit()} />}
       </div>
       <LostNotes notes={lost} heading="Possibly resolved: the anchored line is gone" focusedId={focusedId} />
       {elsewhere.length > 0 && (
@@ -219,8 +241,8 @@ export function FilePane(props: FilePaneProps) {
       {collapsed ? (
         <p className="diff-notice muted">
           Marked as viewed.{' '}
-          <button type="button" className="link" onClick={() => setExpandedKey(paneKey)} title="Show diff (j)">
-            Show diff
+          <button type="button" className="link accent" onClick={() => setExpandedKey(paneKey)} title="Show diff (j)">
+            show diff
           </button>
         </p>
       ) : (
@@ -250,7 +272,9 @@ export function OrphanPane({ path, notes, focus }: { path: string; notes: Note[]
   return (
     <>
       <div className="diff-toolbar">
-        <span className="path mono">{path}</span>
+        <span className="path">
+          <SplitPath path={path} />
+        </span>
       </div>
       <p className="diff-notice muted">This file no longer differs from the base.</p>
       <LostNotes

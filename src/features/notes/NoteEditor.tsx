@@ -9,12 +9,14 @@ export interface NoteDraft {
 
 interface NoteEditorProps {
   initial?: NoteDraft
+  /** What the note is on, e.g. "lines 12–18", shown above the text. */
+  label?: string
   submitLabel: string
   onSubmit: (draft: NoteDraft) => void
   onCancel: () => void
 }
 
-export function NoteEditor({ initial, submitLabel, onSubmit, onCancel }: NoteEditorProps) {
+export function NoteEditor({ initial, label, submitLabel, onSubmit, onCancel }: NoteEditorProps) {
   const [body, setBody] = useState(initial?.body ?? '')
   const [severity, setSeverity] = useState<NoteSeverity>(initial?.severity ?? 'suggestion')
   const canSubmit = body.trim().length > 0
@@ -40,32 +42,30 @@ export function NoteEditor({ initial, submitLabel, onSubmit, onCancel }: NoteEdi
 
   return (
     <div className="note-editor" onKeyDown={onKeyDown}>
+      {label && <div className="note-editor-label muted">{label}</div>}
       <textarea
         ref={textarea}
         autoFocus
         rows={3}
         value={body}
         placeholder="Leave a note (markdown)"
-        aria-label="Note"
+        aria-label={label ? `Note on ${label}` : 'Note'}
         onChange={(event) => setBody(event.target.value)}
       />
-      <div className="row">
-        <select value={severity} aria-label="Severity" onChange={(event) => setSeverity(event.target.value as NoteSeverity)}>
+      <div className="note-editor-bar">
+        <div className="severity-picker" role="group" aria-label="Severity">
           {NOTE_SEVERITIES.map((option) => (
-            <option key={option} value={option}>
+            <button key={option} type="button" aria-pressed={severity === option} onClick={() => setSeverity(option)}>
               {option}
-            </option>
+            </button>
           ))}
-        </select>
+        </div>
         <span className="spacer" />
-        <span className="muted editor-keys" aria-hidden="true">
-          <kbd>{isMac() ? '⌘' : 'Ctrl'}</kbd>+<kbd>Enter</kbd> to save, <kbd>Esc</kbd> to cancel
-        </span>
-        <button type="button" className="secondary" onClick={onCancel} aria-keyshortcuts="Escape">
-          Cancel
+        <button type="button" className="link" disabled={!canSubmit} onClick={submit} aria-keyshortcuts="Meta+Enter Control+Enter">
+          <span className="key">{isMac() ? '⌘↵' : 'Ctrl+↵'}</span> {submitLabel}
         </button>
-        <button type="button" disabled={!canSubmit} onClick={submit} aria-keyshortcuts="Meta+Enter Control+Enter">
-          {submitLabel}
+        <button type="button" className="link" onClick={onCancel} aria-keyshortcuts="Escape">
+          <span className="key">esc</span> cancel
         </button>
       </div>
     </div>

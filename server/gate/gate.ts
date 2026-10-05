@@ -1,4 +1,5 @@
-import { prUrl } from '../../shared/links'
+import { prUrl, sessionUrl } from '../../shared/links'
+import { lineSpan } from '../../shared/anchor'
 import { findBranchSession, isPrSession, sessionChecklists, type DataSnapshot, type NoteRecord, type SessionRecord } from '../mcp/records'
 import { headline } from '../review/patterns'
 
@@ -11,7 +12,7 @@ export interface GateResult {
   counts: { blockers: number; issues: number; uncheckedRequired: number }
   url: string
   session: string | null
-  /** The branch's pull request in Skelbert, when one is known. */
+  /** The branch's pull request in Code Ducky, when one is known. */
   prUrl?: string
 }
 
@@ -23,7 +24,7 @@ function branchPr(data: DataSnapshot, session: SessionRecord): SessionRecord['pr
 
 const noteLine = (note: NoteRecord) => {
   const title = headline(note)
-  return `${note.severity}: ${note.path}:${note.anchor.line}${title ? ` ${title}` : ''}`
+  return `${note.severity}: ${note.path}:${lineSpan(note.anchor)}${title ? ` ${title}` : ''}`
 }
 
 /**
@@ -35,7 +36,7 @@ export function evaluateGate(data: DataSnapshot, repoQuery: string, branch: stri
   const { repos, session } = findBranchSession(data, repoQuery, branch)
   const counts = { blockers: 0, issues: 0, uncheckedRequired: 0 }
   if (!session) {
-    const why = repos.length ? `No Skelbert session for ${repoQuery}@${branch}` : `${repoQuery} is not in Skelbert`
+    const why = repos.length ? `No Code Ducky session for ${repoQuery}@${branch}` : `${repoQuery} is not in Code Ducky`
     return { pass: true, reasons: [`${why}; nothing to check.`], counts, url: origin, session: null }
   }
 
@@ -59,7 +60,7 @@ export function evaluateGate(data: DataSnapshot, repoQuery: string, branch: stri
     pass: reasons.length === 0,
     reasons: listed,
     counts,
-    url: `${origin}/sessions/${encodeURIComponent(session.id)}`,
+    url: sessionUrl(origin, session.id),
     session: session.id,
     ...(pr ? { prUrl: prUrl(origin, pr) } : {}),
   }

@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
-import { pairId, type SyncResponse, type WireChange } from '../shared/sync'
-import { readRecord } from './sync'
-import { login, makeApp, mcpClient, request, TEST_ORIGIN } from './testing'
+import type { Database } from 'bun:sqlite'
+import { pairId, type SyncKind, type SyncResponse, type WireChange } from '../shared/sync'
+import { readRecord as readUserRecord } from './records/store'
+import { login, makeApp, mcpClient, OWNER, request, TEST_ORIGIN, userIdFor } from './testing'
+import { ADMIN_USER_ID } from './users/store'
 
 const cleanups: (() => void)[] = []
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()))
+
+const readRecord = (db: Database, kind: SyncKind, id: string) => readUserRecord(db, userIdFor(db, OWNER), kind, id)
 
 const REPO = 'gh:charlesabarnes/invoice-service'
 const anchor = (line: number, text: string) => ({ line, side: 'new', text, before: ['a', 'b'], after: ['c'] })
@@ -203,6 +207,48 @@ describe('mcp tools', () => {
     expect((await call('add_note', { path: 'a', line: 1, body: 'x' })).error).toContain('Give a session id, or repo with branch or pr')
   })
 
+  it('add_note takes an end line for a note on several lines, and the read tools show the range', async () => {
+    const { call, db } = await setup()
+    const target = { repo: 'charlesabarnes/invoice-service', branch: 'feature/tax', path: 'src/tax/rates.ts', body: 'Extract a helper.' }
+    const added = await call<{ added: NoteOut & { endLine?: number; lines?: string } }>('add_note', {
+      ...target,
+      line: 7,
+      endLine: 9,
+      lineText: 'const vat = 0.2\nconst reduced = 0.05\nconst zero = 0\n',
+      before: ['// rates'],
+      after: ['export { vat }'],
+    })
+    expect(added.added).toMatchObject({
+      line: 7,
+      endLine: 9,
+      lines: '7–9',
+      anchor: { text: 'const vat = 0.2', rangeText: ['const vat = 0.2', 'const reduced = 0.05', 'const zero = 0'], after: ['export { vat }'] },
+    })
+    expect(readRecord(db, 'notes', added.added.id)!.data!.anchor).toEqual({
+      line: 7,
+      endLine: 9,
+      side: 'new',
+      text: 'const vat = 0.2',
+      rangeText: ['const vat = 0.2', 'const reduced = 0.05', 'const zero = 0'],
+      before: ['// rates'],
+      after: ['export { vat }'],
+    })
+    expect(await call('get_note', { id: added.added.id })).toMatchObject({ line: 7, endLine: 9, lines: '7–9' })
+    const listed = await call<{ notes: { id: string; endLine?: number }[] }>('list_notes', { session: 's1', status: 'suggested' })
+    expect(listed.notes.find((n) => n.id === added.added.id)).toMatchObject({ endLine: 9 })
+    const context = await call<{ pendingSuggestions: { id: string; endLine?: number }[] }>('get_review_context', { session: 's1' })
+    expect(context.pendingSuggestions.find((n) => n.id === added.added.id)).toMatchObject({ endLine: 9 })
+
+    const lineOnly = await call<{ added: NoteOut & { endLine?: number } }>('add_note', { ...target, line: 3, endLine: 5 })
+    expect(readRecord(db, 'notes', lineOnly.added.id)!.data!.anchor).toEqual({ line: 3, endLine: 5, side: 'new', text: '', before: [], after: [] })
+    const single = await call<{ added: NoteOut & { endLine?: number } }>('add_note', { ...target, line: 3, endLine: 3, lineText: 'x' })
+    expect(single.added).not.toHaveProperty('endLine')
+
+    expect((await call('add_note', { ...target, line: 7, endLine: 9, lineText: 'only one line' })).error).toContain('lineText has 1 line, but lines 7–9 are 3')
+    expect((await call('add_note', { ...target, line: 7, endLine: 5 })).error).toContain('endLine 5 is before line 7')
+    expect((await call('add_note', { ...target, line: 1, endLine: 5000 })).error).toContain('at most 1000 lines')
+  })
+
   it('get_checklist and check_item use the applicable checklists', async () => {
     const { call, db } = await setup()
     type Out = { checklists: { title: string; scope: string; done: string; items: { id: string; checked: boolean }[] }[] }
@@ -236,9 +282,9 @@ describe('mcp auth', () => {
     const missing = await post(app)
     expect(missing.status).toBe(401)
     expect(missing.headers.get('WWW-Authenticate')).toBe(
-      `Bearer resource_metadata="${TEST_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="skelbert"`,
+      `Bearer resource_metadata="${TEST_ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="codeducky"`,
     )
-    const invalid = await post(app, 'skb_forged')
+    const invalid = await post(app, 'cdb_forged')
     expect(invalid.status).toBe(401)
     expect(invalid.headers.get('WWW-Authenticate')).toContain('error="invalid_token"')
   })
@@ -260,7 +306,7 @@ describe('mcp auth', () => {
   it('refuses GET since the server is stateless', async () => {
     const { app, cleanup, tokens } = makeApp()
     cleanups.push(cleanup)
-    const { token } = tokens.issue({ name: 'x', kind: 'api' })
+    const { token } = tokens.issue({ userId: ADMIN_USER_ID, name: 'x', kind: 'api' })
     const res = await app.request(`${TEST_ORIGIN}/mcp`, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' } })
     expect(res.status).toBe(405)
   })
